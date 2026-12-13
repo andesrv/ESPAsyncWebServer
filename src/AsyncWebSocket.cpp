@@ -1096,7 +1096,10 @@ void AsyncWebSocket::close(uint32_t id, uint16_t code, const char *message) {
 
 void AsyncWebSocket::closeAll(uint16_t code, const char *message) {
   asyncsrv::lock_guard_type lock(_ws_clients_lock);
-  for (auto &c : _clients) {
+  // close() may synchronously run _onDisconnect() -> _handleDisconnect() -> list::erase() and destroy the
+  // current client (the lock is recursive, so this happens on the same task): advance before calling it.
+  for (auto it = _clients.begin(); it != _clients.end();) {
+    AsyncWebSocketClient &c = *it++;
     if (c.status() == WS_CONNECTED) {
       c.close(code, message);
     }
@@ -1129,7 +1132,9 @@ AsyncWebSocket::SendStatus AsyncWebSocket::pingAll(const uint8_t *data, size_t l
   asyncsrv::lock_guard_type lock(_ws_clients_lock);
   size_t hit = 0;
   size_t miss = 0;
-  for (auto &c : _clients) {
+  // Same pattern as closeAll(): never let a callee invalidate the iterator we are standing on.
+  for (auto it = _clients.begin(); it != _clients.end();) {
+    AsyncWebSocketClient &c = *it++;
     if (c.status() == WS_CONNECTED && c.ping(data, len)) {
       hit++;
     } else {
@@ -1240,7 +1245,9 @@ AsyncWebSocket::SendStatus AsyncWebSocket::textAll(AsyncWebSocketSharedBuffer bu
   asyncsrv::lock_guard_type lock(_ws_clients_lock);
   size_t hit = 0;
   size_t miss = 0;
-  for (auto &c : _clients) {
+  // text() may close the client (queue full with closeWhenFull), erasing it from _clients: advance first.
+  for (auto it = _clients.begin(); it != _clients.end();) {
+    AsyncWebSocketClient &c = *it++;
     if (c.status() == WS_CONNECTED && c.text(buffer)) {
       hit++;
     } else {
@@ -1332,7 +1339,9 @@ AsyncWebSocket::SendStatus AsyncWebSocket::binaryAll(AsyncWebSocketSharedBuffer 
   asyncsrv::lock_guard_type lock(_ws_clients_lock);
   size_t hit = 0;
   size_t miss = 0;
-  for (auto &c : _clients) {
+  // binary() may close the client (queue full with closeWhenFull), erasing it from _clients: advance first.
+  for (auto it = _clients.begin(); it != _clients.end();) {
+    AsyncWebSocketClient &c = *it++;
     if (c.status() == WS_CONNECTED && c.binary(buffer)) {
       hit++;
     } else {
